@@ -578,9 +578,40 @@ def install_pre_commit_hook(
         except OSError as exc:
             return False, f"Failed to update '{config_file.name}': {exc}"
 
-    # Append local repo hook
-    if "repos:" in content:
-        new_content = content.rstrip() + "\n" + LOCAL_HOOK_SNIPPET
+    lines = content.splitlines()
+    for index, line in enumerate(lines):
+        if _indent_of(line) != 0:
+            continue
+        kv = _parse_kv(line)
+        if kv is None or kv[0] != "repos":
+            continue
+
+        value = kv[1]
+        if value:
+            if not re.fullmatch(r"\[\s*\]", value):
+                return False, "Cannot append to inline 'repos'. Use a block-style list instead."
+            # Remove only the empty list, keeping the key and any trailing comment.
+            key, _, suffix = line.partition(value)
+            lines[index] = key.rstrip() + suffix
+
+        # Follow list items (including unindented ones) up to the next setting.
+        end = index + 1
+        repo_indent = 2
+        while end < len(lines):
+            clean = _strip_yaml_comment(lines[end])
+            if not clean:
+                end += 1
+                continue
+            if not re.match(r"\s*-(?:\s|$)", clean):
+                if _indent_of(clean) > 0:
+                    return False, "Expected a block-style list under 'repos'."
+                break
+            repo_indent = _indent_of(clean)
+            end = _block_end(lines, end, repo_indent)
+
+        lines.insert(end, _format_local_hook_snippet(repo_indent).rstrip())
+        new_content = "\n".join(lines) + "\n"
+        break
     else:
         new_content = content.rstrip() + "\n\n" + DEFAULT_PRE_COMMIT_CONFIG
 

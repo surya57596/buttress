@@ -671,6 +671,44 @@ def test_pre_commit_comments_do_not_trigger_installed_check() -> None:
         assert not is_pre_commit_installed(tmp_path)
 
 
+@pytest.mark.parametrize("config", ["repos: []\n", "repos: []  # keep\n", "# repos:\n"])
+def test_pre_commit_append_empty_or_commented_repos(tmp_path: Path, config: str) -> None:
+    path = tmp_path / ".pre-commit-config.yaml"
+    path.write_text(config, encoding="utf-8")
+
+    success, msg = install_pre_commit_hook(tmp_path)
+
+    assert success, msg
+    updated = path.read_text(encoding="utf-8")
+    assert _parse_pre_commit_repos(updated) == _parse_pre_commit_repos(DEFAULT_PRE_COMMIT_CONFIG)
+    if "#" in config:
+        assert config[config.index("#"):] in updated
+
+
+def test_pre_commit_append_refuses_inline_repos(tmp_path: Path) -> None:
+    path = tmp_path / ".pre-commit-config.yaml"
+    original = b"repos: [{repo: meta, hooks: [{id: check-hooks-apply}]}]\n"
+    path.write_bytes(original)
+
+    success, msg = install_pre_commit_hook(tmp_path)
+
+    assert not success
+    assert "inline" in msg and "repos" in msg
+    assert path.read_bytes() == original
+
+
+def test_pre_commit_append_preserves_following_settings(tmp_path: Path) -> None:
+    path = tmp_path / ".pre-commit-config.yaml"
+    repos = "repos:\n  - repo: meta\n    hooks: [{id: check-hooks-apply}]\n"
+    settings = "fail_fast: true\n"
+    path.write_text(repos + settings, encoding="utf-8")
+
+    success, msg = install_pre_commit_hook(tmp_path)
+
+    assert success, msg
+    assert path.read_text(encoding="utf-8") == repos + LOCAL_HOOK_SNIPPET + settings
+
+
 def test_pre_commit_install_append_to_existing() -> None:
     with tempfile.TemporaryDirectory() as tmpdir:
         tmp_path = Path(tmpdir)
